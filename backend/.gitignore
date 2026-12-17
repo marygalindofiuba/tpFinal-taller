@@ -22,3 +22,5 @@ erl_crash.dump
 # Ignore package tarball (built via "mix hex.build").
 ticketera-*.tar
 
+# Secrets locales (jwt_secret). Ver config/secrets.example.exs.
+/config/secrets.exs
