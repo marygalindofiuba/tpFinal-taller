@@ -24,14 +24,18 @@ iex -S mix
 
 ```elixir
 attrs = %{name: "Recital", location: "Estadio", organizer: "ana"}
-Ticketera.Events.create("recital-1", attrs)
+Ticketera.Events.create("recital-1", attrs, max_buyers: 2, buy_window_ms: 300_000)
 Ticketera.Events.put_category("recital-1", "Campo", 15000, 100)
+Ticketera.Events.open_sale("recital-1")
+Ticketera.Events.join_waiting_room("recital-1", "comprador-1")
+Ticketera.Events.waiting_room_status("recital-1", "comprador-1")
 Ticketera.Events.fetch("recital-1")
 ```
 
 Los eventos se guardan en memoria en esta etapa. Si se cae su proceso o se
 reinicia la aplicación, su estado todavía no se recupera; la persistencia queda
-pendiente.
+pendiente. La sala admite hasta `max_buyers` compradores a la vez (por defecto,
+50); una habilitación dura `buy_window_ms` (por defecto, cinco minutos).
 
 ## Integrantes
 

@@ -8,9 +8,19 @@ defmodule Ticketera.Events do
 
   alias Ticketera.{Event, EventServer}
 
-  def create(event_id, attrs) do
-    with {:ok, event} <- Event.new(event_id, attrs) do
-      case DynamicSupervisor.start_child(Ticketera.EventSupervisor, {EventServer, event}) do
+  @default_max_buyers 50
+  @default_buy_window_ms 300_000
+
+  def create(event_id, attrs), do: create(event_id, attrs, [])
+
+  def create(event_id, attrs, opts) when is_list(opts) do
+    with :ok <- validate_options(opts),
+         {:ok, event} <- Event.new(event_id, attrs),
+         {:ok, config} <- validate_config(opts) do
+      case DynamicSupervisor.start_child(
+             Ticketera.EventSupervisor,
+             {EventServer, {event, config}}
+           ) do
         {:ok, _pid} -> {:ok, event}
         {:error, {:already_started, _pid}} -> {:error, :already_exists}
         {:error, {:already_present, _child_id}} -> {:error, :already_exists}
@@ -18,6 +28,8 @@ defmodule Ticketera.Events do
       end
     end
   end
+
+  def create(_event_id, _attrs, _opts), do: {:error, :invalid_options}
 
   def fetch(event_id), do: call(event_id, :fetch)
 
@@ -28,6 +40,10 @@ defmodule Ticketera.Events do
   def open_sale(event_id), do: call(event_id, :open_sale)
   def end_sale(event_id), do: call(event_id, :end_sale)
   def cancel(event_id), do: call(event_id, :cancel)
+  def join_waiting_room(event_id, user_id), do: call(event_id, {:join_waiting_room, user_id})
+  def waiting_room_status(event_id, user_id), do: call(event_id, {:waiting_room_status, user_id})
+  def leave_waiting_room(event_id, user_id), do: call(event_id, {:leave_waiting_room, user_id})
+  def waiting_room_stats(event_id), do: call(event_id, :waiting_room_stats)
 
   def stop(event_id) do
     case Registry.lookup(Ticketera.EventRegistry, event_id) do
@@ -41,5 +57,22 @@ defmodule Ticketera.Events do
       [{pid, _value}] -> GenServer.call(pid, message)
       [] -> {:error, :not_found}
     end
+  end
+
+  defp validate_config(opts) do
+    max_buyers = Keyword.get(opts, :max_buyers, @default_max_buyers)
+    buy_window_ms = Keyword.get(opts, :buy_window_ms, @default_buy_window_ms)
+
+    cond do
+      not positive_integer?(max_buyers) -> {:error, :invalid_max_buyers}
+      not positive_integer?(buy_window_ms) -> {:error, :invalid_buy_window}
+      true -> {:ok, %{max_buyers: max_buyers, buy_window_ms: buy_window_ms}}
+    end
+  end
+
+  defp positive_integer?(value), do: is_integer(value) and value > 0
+
+  defp validate_options(opts) do
+    if Keyword.keyword?(opts), do: :ok, else: {:error, :invalid_options}
   end
 end

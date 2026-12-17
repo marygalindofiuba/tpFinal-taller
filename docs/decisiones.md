@@ -109,6 +109,16 @@ independientes. El proceso es temporal: no se reinicia automáticamente porque
 todavía no hay persistencia desde la cual reconstruir su estado sin perder
 cambios. Al agregar persistencia, se debe revisar esta política de reinicio.
 
+### Admisión a la sala de espera
+
+El `EventServer` conserva la cola FIFO y los compradores habilitados. La
+capacidad concurrente y la duración de la habilitación se configuran al crear
+el evento; los valores por defecto son 50 compradores y cinco minutos. La
+reconexión de un usuario habilitado devuelve el vencimiento vigente y no crea
+otro lugar. Al salir o vencer el turno, se libera el lugar y se admite al
+siguiente usuario. Los IDs deben ser asignados por el servidor antes de llamar
+a esta API. La notificación WebSocket de admisión queda pendiente.
+
 ## Por decidir
 
 ### Protocolo WebSocket
@@ -127,7 +137,6 @@ Lo definimos entre todos antes de arrancar el front y el simulador, que usan el 
 
 - [ ] Qué usamos para la persistencia.
 - [ ] Qué pasa con las reservas y las salas de espera si se cae un proceso o se reinicia la app (4.3).
-- [ ] Quién lleva los usuarios habilitados. `WaitingRoom.admit/2` los saca de la cola, así que un habilitado podría volver a entrar. Algo más tiene que impedirlo y controlar que solo reserven los habilitados (3.5).
 - [ ] `WaitingRoom.position/2` y `leave/2` recorren toda la cola. Con 10.000 usuarios puede pesar: optimizarlo o anotarlo como limitación.
 
 ## Historial de cambios
