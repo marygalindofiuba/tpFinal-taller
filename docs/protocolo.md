@@ -298,7 +298,6 @@ Un error nunca cierra la conexión. Los nombres son los mismos que usa el backen
 
 ## Pendientes
 
-- [ ] `Auth` tiene que guardar el nombre y el rol en `User` al registrar, y agregar el rol al access token como claim `role`. Hoy no lo hace.
 - [ ] `Ticketera.Events` todavía no recibe `reservation_ms` ni `max_per_reservation`. Hay que sumarlos cuando se conecten las reservas al proceso del evento.
 - [ ] `Event` no tiene una función para editar sus datos: falta para `update_event`.
 - [ ] Qué se avisa si se cae el proceso de un evento y la conexión sigue abierta. Hoy ese proceso no se reinicia hasta que haya persistencia, así que depende de cómo se recupere y de qué decidamos hacer con las reservas y las colas.

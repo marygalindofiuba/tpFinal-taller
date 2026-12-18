@@ -4,17 +4,19 @@ defmodule Ticketera.AuthTest do
   alias Ticketera.Auth
   alias Ticketera.User
 
+  @name "Ana"
   @email "ana@ejemplo.com"
   @password "clave-segura"
+  @role "buyer"
 
   defp with_user do
-    {:ok, users, user} = Auth.register(%{}, @email, @password)
+    {:ok, users, user} = Auth.register(%{}, @name, @email, @password, @role)
     {users, user}
   end
 
   describe "register" do
     test "registra un usuario sin guardar el password en claro" do
-      {:ok, users, user} = Auth.register(%{}, @email, @password)
+      {:ok, users, user} = Auth.register(%{}, @name, @email, @password, @role)
 
       assert %User{email: @email} = user
       assert users == %{@email => user}
@@ -25,25 +27,45 @@ defmodule Ticketera.AuthTest do
     end
 
     test "rechaza un email sin @" do
-      assert Auth.register(%{}, "ana.ejemplo.com", @password) == {:error, :invalid_email}
+      assert Auth.register(%{}, @name, "ana.ejemplo.com", @password, @role) ==
+               {:error, :invalid_email}
     end
 
     test "rechaza un password de menos de 8 caracteres" do
-      assert Auth.register(%{}, @email, "1234567") == {:error, :password_too_short}
+      assert Auth.register(%{}, @name, @email, "1234567", @role) == {:error, :password_too_short}
     end
 
     test "rechaza un email ya registrado" do
       {users, _user} = with_user()
 
-      assert Auth.register(users, @email, "otra-clave-larga") == {:error, :email_taken}
+      assert Auth.register(users, @name, @email, "otra-clave-larga", @role) ==
+               {:error, :email_taken}
     end
 
     test "normaliza el email: mayúsculas y espacios cuentan como el mismo usuario" do
-      {:ok, users, user} = Auth.register(%{}, "  Ana@Ejemplo.COM ", @password)
+      {:ok, users, user} = Auth.register(%{}, @name, "  Ana@Ejemplo.COM ", @password, @role)
 
       assert user.email == @email
       assert Map.has_key?(users, @email)
-      assert Auth.register(users, "ANA@ejemplo.com", "otra-clave-larga") == {:error, :email_taken}
+
+      assert Auth.register(users, @name, "ANA@ejemplo.com", "otra-clave-larga", @role) ==
+               {:error, :email_taken}
+    end
+
+    test "guarda el nombre sin espacios a los costados y el rol" do
+      {:ok, _users, user} = Auth.register(%{}, "  Ana  ", @email, @password, "organizer")
+
+      assert user.name == "Ana"
+      assert user.role == "organizer"
+    end
+
+    test "rechaza un nombre vacío o de puros espacios" do
+      assert Auth.register(%{}, "", @email, @password, @role) == {:error, :invalid_name}
+      assert Auth.register(%{}, "   ", @email, @password, @role) == {:error, :invalid_name}
+    end
+
+    test "rechaza un rol que no es buyer ni organizer" do
+      assert Auth.register(%{}, @name, @email, @password, "admin") == {:error, :invalid_role}
     end
   end
 
@@ -93,6 +115,13 @@ defmodule Ticketera.AuthTest do
 
       assert map_size(sessions) == 2
     end
+
+    test "el access token lleva el rol del usuario" do
+      {users, _user} = with_user()
+      {:ok, _sessions, %{access_token: access}} = Auth.login(users, %{}, @email, @password)
+
+      assert {:ok, %{"role" => @role}} = Auth.verify_token(access)
+    end
   end
 
   describe "verify_token" do
@@ -127,6 +156,14 @@ defmodule Ticketera.AuthTest do
 
       assert {:ok, _claims} = Auth.verify_token(token, ahora + 14 * 60)
       assert Auth.verify_token(token, ahora + 15 * 60 + 1) == {:error, :expired_token}
+    end
+
+    test "rechaza un token bien firmado pero sin rol" do
+      signer = Joken.Signer.create("HS256", Application.fetch_env!(:ticketera, :jwt_secret))
+      claims = %{"sub" => "u1", "exp" => System.system_time(:second) + 3600}
+      {:ok, token, _claims} = Joken.encode_and_sign(claims, signer)
+
+      assert Auth.verify_token(token) == {:error, :invalid_token}
     end
   end
 
@@ -165,6 +202,12 @@ defmodule Ticketera.AuthTest do
 
       assert Auth.refresh(sessions, refresh, siete_dias_y_un_segundo) ==
                {:error, :expired_refresh_token}
+    end
+
+    test "el access token nuevo conserva el rol", %{sessions: sessions, refresh: refresh} do
+      {:ok, _sessions, %{access_token: access}} = Auth.refresh(sessions, refresh)
+
+      assert {:ok, %{"role" => @role}} = Auth.verify_token(access)
     end
   end
 
