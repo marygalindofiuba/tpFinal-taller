@@ -36,12 +36,18 @@ defmodule Ticketera.EventServer do
        waiting_room: waiting_room,
        max_buyers: config.max_buyers,
        buy_window_ms: config.buy_window_ms,
+       reservation_ms: Map.get(config, :reservation_ms, 300_000),
+       max_per_reservation: Map.get(config, :max_per_reservation, 4),
        enabled: %{}
      }}
   end
 
   @impl true
   def handle_call(:fetch, _from, state), do: {:reply, {:ok, state.event}, state}
+
+  def handle_call({:update, attrs}, _from, state) do
+    update_event(state, Event.update(state.event, attrs))
+  end
 
   def handle_call({:put_category, name, price, capacity}, _from, state) do
     update_event(state, Event.put_category(state.event, name, price, capacity))

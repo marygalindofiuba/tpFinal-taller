@@ -10,6 +10,8 @@ defmodule Ticketera.Events do
 
   @default_max_buyers 50
   @default_buy_window_ms 300_000
+  @default_reservation_ms 300_000
+  @default_max_per_reservation 4
 
   def create(event_id, attrs), do: create(event_id, attrs, [])
 
@@ -32,6 +34,7 @@ defmodule Ticketera.Events do
   def create(_event_id, _attrs, _opts), do: {:error, :invalid_options}
 
   def fetch(event_id), do: call(event_id, :fetch)
+  def update(event_id, attrs), do: call(event_id, {:update, attrs})
 
   def put_category(event_id, name, price, capacity),
     do: call(event_id, {:put_category, name, price, capacity})
@@ -62,11 +65,30 @@ defmodule Ticketera.Events do
   defp validate_config(opts) do
     max_buyers = Keyword.get(opts, :max_buyers, @default_max_buyers)
     buy_window_ms = Keyword.get(opts, :buy_window_ms, @default_buy_window_ms)
+    reservation_ms = Keyword.get(opts, :reservation_ms, @default_reservation_ms)
+    max_per_reservation = Keyword.get(opts, :max_per_reservation, @default_max_per_reservation)
 
     cond do
-      not positive_integer?(max_buyers) -> {:error, :invalid_max_buyers}
-      not positive_integer?(buy_window_ms) -> {:error, :invalid_buy_window}
-      true -> {:ok, %{max_buyers: max_buyers, buy_window_ms: buy_window_ms}}
+      not positive_integer?(max_buyers) ->
+        {:error, :invalid_max_buyers}
+
+      not positive_integer?(buy_window_ms) ->
+        {:error, :invalid_buy_window}
+
+      not positive_integer?(reservation_ms) ->
+        {:error, :invalid_reservation_ms}
+
+      not positive_integer?(max_per_reservation) ->
+        {:error, :invalid_max_per_reservation}
+
+      true ->
+        {:ok,
+         %{
+           max_buyers: max_buyers,
+           buy_window_ms: buy_window_ms,
+           reservation_ms: reservation_ms,
+           max_per_reservation: max_per_reservation
+         }}
     end
   end
 

@@ -44,6 +44,18 @@ defmodule Ticketera.Event do
     end
   end
 
+  @doc "Edita los datos del evento. Solo en borrador."
+  def update(event, attrs) do
+    with :ok <- ensure_draft(event),
+         {:ok, name} <- fetch_updated_required(attrs, :name, event.name, :invalid_name),
+         {:ok, location} <- fetch_updated_required(attrs, :location, event.location, :invalid_location) do
+      description = Map.get(attrs, :description, event.description)
+      date = Map.get(attrs, :date, event.date)
+
+      {:ok, %{event | name: name, description: description, location: location, date: date}}
+    end
+  end
+
   @doc "Agrega o reemplaza una categoría. Solo en borrador."
   def put_category(event, name, price, capacity) do
     with :ok <- ensure_draft(event),
@@ -136,4 +148,13 @@ defmodule Ticketera.Event do
   end
 
   defp non_empty_string?(value), do: is_binary(value) and String.trim(value) != ""
+
+  defp fetch_updated_required(attrs, key, current_value, error_reason) do
+    if Map.has_key?(attrs, key) do
+      value = Map.get(attrs, key)
+      if non_empty_string?(value), do: {:ok, value}, else: {:error, error_reason}
+    else
+      {:ok, current_value}
+    end
+  end
 end
