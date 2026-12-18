@@ -49,6 +49,49 @@ defmodule Ticketera.EventServerTest do
     assert {:error, :not_on_sale} = Events.join_waiting_room(event_id, "cami")
   end
 
+test "edita los datos del evento solo mientras está en borrador" do
+    event_id = "event-server-test-#{System.unique_integer([:positive])}"
+    attrs = %{name: "Prueba", description: "Desc", location: "FIUBA", organizer: "organizador"}
+
+    assert {:ok, _event} = Events.create(event_id, attrs)
+    on_exit(fn -> Events.stop(event_id) end)
+
+    assert {:ok, updated} =
+             Events.update(event_id, %{name: "Prueba Editada", location: "Paseo Colón"})
+
+    assert updated.name == "Prueba Editada"
+    assert updated.location == "Paseo Colón"
+    assert updated.description == "Desc"
+
+    assert {:ok, fetched} = Events.fetch(event_id)
+    assert fetched.name == "Prueba Editada"
+
+    assert {:ok, _event} = Events.put_category(event_id, "general", 100, 10)
+    assert {:ok, _event} = Events.open_sale(event_id)
+    assert {:error, :not_draft} = Events.update(event_id, %{name: "Tarde"})
+  end
+
+  test "guarda reservation_ms y max_per_reservation en la configuración del evento" do
+    event_id = create_event(reservation_ms: 45_000, max_per_reservation: 2)
+    [{pid, _}] = Registry.lookup(Ticketera.EventRegistry, event_id)
+    state = :sys.get_state(pid)
+
+    assert state.reservation_ms == 45_000
+    assert state.max_per_reservation == 2
+  end
+
+  test "rechaza reservation_ms o max_per_reservation inválidos al crear" do
+    attrs = %{name: "Prueba", location: "FIUBA", organizer: "organizador"}
+
+    assert {:error, :invalid_reservation_ms} =
+             Events.create("bad-res-#{System.unique_integer([:positive])}", attrs, reservation_ms: 0)
+
+    assert {:error, :invalid_max_per_reservation} =
+             Events.create("bad-max-#{System.unique_integer([:positive])}", attrs,
+               max_per_reservation: -1
+             )
+  end
+
   defp create_event(opts) do
     event_id = "event-server-test-#{System.unique_integer([:positive])}"
     attrs = %{name: "Prueba", location: "FIUBA", organizer: "organizador"}

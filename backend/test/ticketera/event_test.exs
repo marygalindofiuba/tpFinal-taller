@@ -43,6 +43,51 @@ defmodule Ticketera.EventTest do
     end
   end
 
+  describe "update/2" do
+    test "actualiza los datos editables en borrador" do
+      {:ok, event} =
+        Event.update(draft_event(), %{
+          name: "Recital Renovado",
+          description: "Nueva descripción",
+          location: "Arena",
+          date: "2027-04-15"
+        })
+
+      assert event.name == "Recital Renovado"
+      assert event.description == "Nueva descripción"
+      assert event.location == "Arena"
+      assert event.date == "2027-04-15"
+      assert event.organizer == "mary"
+      assert event.status == :draft
+    end
+
+    test "permite actualización parcial sin pisar campos no enviados" do
+      {:ok, event} = Event.update(draft_event(), %{date: "2027-05-01"})
+
+      assert event.name == "Recital"
+      assert event.description == "Show de prueba"
+      assert event.location == "Estadio"
+      assert event.date == "2027-05-01"
+    end
+
+    test "rechaza nombre o ubicación vacíos o nulos" do
+      assert Event.update(draft_event(), %{name: "  "}) == {:error, :invalid_name}
+      assert Event.update(draft_event(), %{name: nil}) == {:error, :invalid_name}
+      assert Event.update(draft_event(), %{location: ""}) == {:error, :invalid_location}
+      assert Event.update(draft_event(), %{location: nil}) == {:error, :invalid_location}
+    end
+
+    test "rechaza si el evento no está en borrador" do
+      assert Event.update(on_sale_event(), %{name: "Otro"}) == {:error, :not_draft}
+
+      {:ok, ended} = Event.end_sale(on_sale_event())
+      assert Event.update(ended, %{name: "Otro"}) == {:error, :not_draft}
+
+      {:ok, cancelled} = Event.cancel(draft_event())
+      assert Event.update(cancelled, %{name: "Otro"}) == {:error, :not_draft}
+    end
+  end
+
   describe "put_category/4" do
     test "agrega una categoría con su inventario" do
       {:ok, event} = Event.put_category(draft_event(), "VIP", 45000, 100)
