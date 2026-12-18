@@ -84,6 +84,12 @@ Ese rato es de milisegundos mientras el proceso del evento esté liviano. Con mu
 
 *Lorenzo Kwiatkowski, 2026-12-13*
 
+### Protocolo WebSocket
+
+Está en [protocolo.md](protocolo.md): una sola conexión por cliente, mensajes JSON con `type`, `ref` y `data`, el login dentro del WebSocket y el pago simulado con tarjetas de prueba.
+
+*Lorenzo Kwiatkowski, 2026-12-18*
+
 ## El `user_id`
 
 Lo usan `WaitingRoom` y `Reservation`. Quien haga la parte de usuarios tiene que entregar un id que:
@@ -120,20 +126,6 @@ siguiente usuario. Los IDs deben ser asignados por el servidor antes de llamar
 a esta API. La notificación WebSocket de admisión queda pendiente.
 
 ## Por decidir
-
-### Protocolo WebSocket
-
-Lo definimos entre todos antes de arrancar el front y el simulador, que usan el mismo protocolo. Hay que entregarlo documentado. Falta:
-
-- [ ] Formato de los mensajes (¿JSON con un campo `type`?).
-- [ ] Cómo se identifica el usuario al conectarse.
-- [ ] Mensajes del cliente: entrar a la sala, salir, reservar, confirmar, cancelar, y lo del organizador.
-- [ ] Mensajes del servidor: las notificaciones de 3.6 (disponibilidad, posición, habilitación, reserva vencida, compra confirmada, agotado, evento cancelado) y los datos del panel (3.7).
-- [ ] Reconexión: cómo recupera el usuario su lugar, su habilitación y su reserva.
-- [ ] Formato de los errores.
-- [ ] Si agrupamos las actualizaciones de disponibilidad y posición.
-
-### Otras
 
 - [ ] Qué usamos para la persistencia.
 - [ ] Qué pasa con las reservas y las salas de espera si se cae un proceso o se reinicia la app (4.3).
