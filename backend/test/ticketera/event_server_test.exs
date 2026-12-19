@@ -49,7 +49,7 @@ defmodule Ticketera.EventServerTest do
     assert {:error, :not_on_sale} = Events.join_waiting_room(event_id, "cami")
   end
 
-test "edita los datos del evento solo mientras está en borrador" do
+  test "edita los datos del evento solo mientras está en borrador" do
     event_id = "event-server-test-#{System.unique_integer([:positive])}"
     attrs = %{name: "Prueba", description: "Desc", location: "FIUBA", organizer: "organizador"}
 
@@ -84,7 +84,9 @@ test "edita los datos del evento solo mientras está en borrador" do
     attrs = %{name: "Prueba", location: "FIUBA", organizer: "organizador"}
 
     assert {:error, :invalid_reservation_ms} =
-             Events.create("bad-res-#{System.unique_integer([:positive])}", attrs, reservation_ms: 0)
+             Events.create("bad-res-#{System.unique_integer([:positive])}", attrs,
+               reservation_ms: 0
+             )
 
     assert {:error, :invalid_max_per_reservation} =
              Events.create("bad-max-#{System.unique_integer([:positive])}", attrs,

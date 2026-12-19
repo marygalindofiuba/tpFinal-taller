@@ -32,6 +32,17 @@ defmodule Ticketera.Reservations do
     end
   end
 
+  @doc "Busca una reserva activa por su id, sea de quien sea."
+  def find(%Ticketera.Reservations{by_user: by_user}, reservation_id) do
+    case Enum.find(Map.values(by_user), fn reservation -> reservation.id == reservation_id end) do
+      nil -> {:error, :not_found}
+      reservation -> {:ok, reservation}
+    end
+  end
+
+  @doc "Todas las reservas activas."
+  def to_list(%Ticketera.Reservations{by_user: by_user}), do: Map.values(by_user)
+
   @doc "Confirma la reserva del usuario y la saca de la colección."
   def confirm(reservations, user_id, now) do
     with {:ok, reservation} <- fetch(reservations, user_id),

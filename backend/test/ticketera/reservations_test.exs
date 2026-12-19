@@ -61,6 +61,26 @@ defmodule Ticketera.ReservationsTest do
     end
   end
 
+  describe "find/2 y to_list/1" do
+    test "busca una reserva por id sin importar el dueño" do
+      {:ok, reservations} =
+        Reservations.add(with_reservation("res-1", "ana"), reservation("res-2", "beto"))
+
+      assert {:ok, %Reservation{user_id: "beto"}} = Reservations.find(reservations, "res-2")
+      assert Reservations.find(reservations, "res-9") == {:error, :not_found}
+    end
+
+    test "lista todas las reservas activas" do
+      {:ok, reservations} =
+        Reservations.add(with_reservation("res-1", "ana"), reservation("res-2", "beto"))
+
+      assert reservations |> Reservations.to_list() |> Enum.map(& &1.id) |> Enum.sort() ==
+               ["res-1", "res-2"]
+
+      assert Reservations.to_list(Reservations.new()) == []
+    end
+  end
+
   describe "confirm/3" do
     test "confirma, la saca de la colección y el usuario puede volver a reservar" do
       reservations = with_reservation("res-1", "ana")

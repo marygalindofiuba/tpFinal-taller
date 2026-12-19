@@ -1,6 +1,13 @@
 defmodule Ticketera.EventServer do
   @moduledoc """
-  Proceso dueño del estado en memoria de un evento y su sala de espera.
+  Proceso dueño del estado en memoria de un evento, su sala de espera y sus
+  reservas.
+
+  Cada habilitación y cada reserva tiene un timer con un token: si el timer
+  que llega no trae el token vigente, es viejo y se ignora.
+
+  El pago de una compra corre en un `Task` para no frenar al evento: la
+  respuesta al comprador sale cuando llega el resultado.
 
   Cada evento tiene un proceso independiente. El reinicio automático queda
   pendiente hasta incorporar persistencia desde la cual recuperar el estado.
@@ -8,7 +15,7 @@ defmodule Ticketera.EventServer do
 
   use GenServer
 
-  alias Ticketera.{Event, Inventory, WaitingRoom}
+  alias Ticketera.{Event, Inventory, Payment, Reservation, Reservations, WaitingRoom}
 
   def start_link({%Event{id: event_id} = event, config}) do
     GenServer.start_link(__MODULE__, {event, config},
@@ -38,7 +45,11 @@ defmodule Ticketera.EventServer do
        buy_window_ms: config.buy_window_ms,
        reservation_ms: Map.get(config, :reservation_ms, 300_000),
        max_per_reservation: Map.get(config, :max_per_reservation, 4),
-       enabled: %{}
+       enabled: %{},
+       reservations: Reservations.new(),
+       reservation_timers: %{},
+       payments: %{},
+       tickets: %{}
      }}
   end
 
@@ -62,8 +73,8 @@ defmodule Ticketera.EventServer do
   def handle_call(:end_sale, _from, state) do
     case Event.end_sale(state.event) do
       {:ok, event} ->
-        state = clear_waiting_room(%{state | event: event})
-        {:reply, {:ok, event}, state}
+        state = close_sale(%{state | event: event})
+        {:reply, {:ok, state.event}, state}
 
       {:error, reason} ->
         {:reply, {:error, reason}, state}
@@ -73,8 +84,8 @@ defmodule Ticketera.EventServer do
   def handle_call(:cancel, _from, state) do
     case Event.cancel(state.event) do
       {:ok, event} ->
-        state = clear_waiting_room(%{state | event: event})
-        {:reply, {:ok, event}, state}
+        state = close_sale(%{state | event: event})
+        {:reply, {:ok, state.event}, state}
 
       {:error, reason} ->
         {:reply, {:error, reason}, state}
@@ -133,12 +144,73 @@ defmodule Ticketera.EventServer do
     {:reply, {:ok, stats}, state}
   end
 
+  def handle_call({:reserve, user_id, category, quantity}, _from, state) do
+    state = refresh_user_admission(state, user_id)
+
+    case reserve(state, user_id, category, quantity) do
+      {:ok, reservation, state} -> {:reply, {:ok, reservation}, state}
+      {:error, reason} -> {:reply, {:error, reason}, state}
+    end
+  end
+
+  def handle_call({:cancel_reservation, user_id, reservation_id}, _from, state) do
+    with {:ok, reservation} <- Reservations.find(state.reservations, reservation_id),
+         :ok <- ensure_owner(reservation, user_id),
+         :ok <- ensure_not_paying(state, reservation_id) do
+      case Reservations.cancel(state.reservations, user_id, now()) do
+        {:ok, cancelled, reservations} ->
+          state = release_reservation(%{state | reservations: reservations}, cancelled)
+          {:reply, :ok, state}
+
+        {:error, :expired} ->
+          {:reply, {:error, :expired}, expire_reservation(state, reservation)}
+      end
+    else
+      {:error, reason} -> {:reply, {:error, reason}, state}
+    end
+  end
+
+  def handle_call({:confirm_purchase, user_id, reservation_id, card}, from, state) do
+    with :ok <- ensure_on_sale(state.event),
+         {:ok, reservation} <- Reservations.find(state.reservations, reservation_id),
+         {:ok, _confirmed} <- Reservation.confirm(reservation, user_id, now()),
+         :ok <- ensure_not_paying(state, reservation_id) do
+      amount = state.event.categories[reservation.category].price * reservation.quantity
+      task = Task.async(fn -> Payment.charge(card, amount) end)
+
+      payment = %{from: from, user_id: user_id, reservation_id: reservation_id}
+      {:noreply, %{state | payments: Map.put(state.payments, task.ref, payment)}}
+    else
+      {:error, reason} -> {:reply, {:error, reason}, state}
+    end
+  end
+
   @impl true
   def handle_info({:admission_expired, user_id, token}, state) do
     case Map.get(state.enabled, user_id) do
       %{token: ^token} ->
         state = state |> release_slot(user_id) |> admit_waiters()
         {:noreply, state}
+
+      _stale_timer ->
+        {:noreply, state}
+    end
+  end
+
+  def handle_info({ref, result}, %{payments: payments} = state)
+      when is_map_key(payments, ref) do
+    Process.demonitor(ref, [:flush])
+    {payment, payments} = Map.pop!(payments, ref)
+    {reply, state} = finish_purchase(%{state | payments: payments}, payment, result)
+    GenServer.reply(payment.from, reply)
+    {:noreply, state}
+  end
+
+  def handle_info({:reservation_expired, reservation_id, token}, state) do
+    case Map.get(state.reservation_timers, reservation_id) do
+      %{token: ^token} ->
+        {:ok, reservation} = Reservations.find(state.reservations, reservation_id)
+        {:noreply, expire_reservation(state, reservation)}
 
       _stale_timer ->
         {:noreply, state}
@@ -216,6 +288,163 @@ defmodule Ticketera.EventServer do
         state
     end
   end
+
+  defp reserve(state, user_id, category, quantity) do
+    now = now()
+
+    with :ok <- ensure_on_sale(state.event),
+         {:ok, admission} <- fetch_admission(state, user_id),
+         :ok <- validate_quantity(quantity, state.max_per_reservation),
+         {:ok, event} <- Event.reserve(state.event, category, quantity),
+         reservation = new_reservation(state, user_id, category, quantity, admission, now),
+         {:ok, reservations} <- Reservations.add(state.reservations, reservation) do
+      token = make_ref()
+
+      timer_ref =
+        Process.send_after(
+          self(),
+          {:reservation_expired, reservation.id, token},
+          reservation.expires_at - now
+        )
+
+      timers =
+        Map.put(state.reservation_timers, reservation.id, %{token: token, timer_ref: timer_ref})
+
+      {:ok, reservation,
+       %{state | event: event, reservations: reservations, reservation_timers: timers}}
+    end
+  end
+
+  defp new_reservation(state, user_id, category, quantity, admission, now) do
+    attrs = %{
+      user_id: user_id,
+      event_id: state.event.id,
+      category: category,
+      quantity: quantity,
+      ttl: state.reservation_ms,
+      deadline: admission.expires_at
+    }
+
+    Reservation.new(unique_id("res"), attrs, now)
+  end
+
+  defp ensure_on_sale(%Event{status: :on_sale}), do: :ok
+  defp ensure_on_sale(_event), do: {:error, :not_on_sale}
+
+  defp fetch_admission(state, user_id) do
+    case Map.fetch(state.enabled, user_id) do
+      {:ok, admission} -> {:ok, admission}
+      :error -> {:error, :not_enabled}
+    end
+  end
+
+  defp validate_quantity(quantity, max) do
+    cond do
+      not (is_integer(quantity) and quantity > 0) -> {:error, :invalid_quantity}
+      quantity > max -> {:error, :exceeds_max_per_reservation}
+      true -> :ok
+    end
+  end
+
+  defp ensure_owner(%Reservation{user_id: user_id}, user_id), do: :ok
+  defp ensure_owner(_reservation, _user_id), do: {:error, :not_owner}
+
+  defp ensure_not_paying(state, reservation_id) do
+    if Enum.any?(state.payments, fn {_ref, payment} ->
+         payment.reservation_id == reservation_id
+       end) do
+      {:error, :payment_in_progress}
+    else
+      :ok
+    end
+  end
+
+  defp finish_purchase(state, _payment, {:error, reason}), do: {{:error, reason}, state}
+
+  # Pago aprobado. Mientras se cobraba, la reserva pudo vencer o la venta
+  # cerrarse: en ese caso no se vende.
+  defp finish_purchase(state, payment, {:ok, receipt}) do
+    with {:ok, reservation} <- fetch_paid_reservation(state, payment.reservation_id) do
+      case Reservations.confirm(state.reservations, reservation.user_id, now()) do
+        {:ok, confirmed, reservations} ->
+          state = sell_reservation(%{state | reservations: reservations}, confirmed)
+          tickets = new_tickets(confirmed)
+          state = %{state | tickets: Enum.into(tickets, state.tickets, &{&1.id, &1})}
+          {{:ok, %{reservation: confirmed, tickets: tickets, payment: receipt}}, state}
+
+        {:error, :expired} ->
+          {{:error, :expired}, expire_reservation(state, reservation)}
+      end
+    else
+      {:error, reason} -> {{:error, reason}, state}
+    end
+  end
+
+  defp fetch_paid_reservation(state, reservation_id) do
+    case {Reservations.find(state.reservations, reservation_id), state.event.status} do
+      {{:ok, reservation}, _status} -> {:ok, reservation}
+      {{:error, :not_found}, :on_sale} -> {:error, :expired}
+      {{:error, :not_found}, _closed} -> {:error, :not_on_sale}
+    end
+  end
+
+  # La reserva ya salió de la colección: pasa su stock a vendido, cancela su
+  # timer y libera el turno del comprador en la sala.
+  defp sell_reservation(state, reservation) do
+    {:ok, event} = Event.sell(state.event, reservation.category, reservation.quantity)
+
+    %{state | event: event}
+    |> forget_reservation_timer(reservation.id)
+    |> release_slot(reservation.user_id)
+    |> admit_waiters()
+  end
+
+  defp new_tickets(%Reservation{} = reservation) do
+    for _n <- 1..reservation.quantity do
+      %{
+        id: unique_id("ticket"),
+        event_id: reservation.event_id,
+        category: reservation.category,
+        user_id: reservation.user_id
+      }
+    end
+  end
+
+  # Saca la reserva de la colección como vencida y devuelve su stock.
+  defp expire_reservation(state, reservation) do
+    {:ok, expired, reservations} =
+      Reservations.expire(state.reservations, reservation.user_id, reservation.id)
+
+    release_reservation(%{state | reservations: reservations}, expired)
+  end
+
+  # La reserva ya salió de la colección: devuelve el stock y cancela el timer.
+  defp release_reservation(state, reservation) do
+    event = Event.release(state.event, reservation.category, reservation.quantity)
+    forget_reservation_timer(%{state | event: event}, reservation.id)
+  end
+
+  defp forget_reservation_timer(state, reservation_id) do
+    {%{timer_ref: timer_ref}, timers} = Map.pop!(state.reservation_timers, reservation_id)
+    Process.cancel_timer(timer_ref)
+    %{state | reservation_timers: timers}
+  end
+
+  # Al finalizar o cancelar: se vacía la sala y se devuelve el stock reservado.
+  defp close_sale(state), do: state |> clear_waiting_room() |> clear_reservations()
+
+  defp clear_reservations(state) do
+    state =
+      Enum.reduce(Reservations.to_list(state.reservations), state, fn reservation, state ->
+        release_reservation(state, reservation)
+      end)
+
+    %{state | reservations: Reservations.new()}
+  end
+
+  defp now, do: System.monotonic_time(:millisecond)
+
+  defp unique_id(prefix), do: "#{prefix}-#{System.unique_integer([:positive, :monotonic])}"
 
   defp clear_waiting_room(state) do
     Enum.each(state.enabled, fn {_user_id, %{timer_ref: timer_ref}} ->

@@ -48,7 +48,8 @@ defmodule Ticketera.Event do
   def update(event, attrs) do
     with :ok <- ensure_draft(event),
          {:ok, name} <- fetch_updated_required(attrs, :name, event.name, :invalid_name),
-         {:ok, location} <- fetch_updated_required(attrs, :location, event.location, :invalid_location) do
+         {:ok, location} <-
+           fetch_updated_required(attrs, :location, event.location, :invalid_location) do
       description = Map.get(attrs, :description, event.description)
       date = Map.get(attrs, :date, event.date)
 

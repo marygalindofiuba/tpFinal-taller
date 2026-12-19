@@ -48,6 +48,15 @@ defmodule Ticketera.Events do
   def leave_waiting_room(event_id, user_id), do: call(event_id, {:leave_waiting_room, user_id})
   def waiting_room_stats(event_id), do: call(event_id, :waiting_room_stats)
 
+  def reserve(event_id, user_id, category, quantity),
+    do: call(event_id, {:reserve, user_id, category, quantity})
+
+  def cancel_reservation(event_id, user_id, reservation_id),
+    do: call(event_id, {:cancel_reservation, user_id, reservation_id})
+
+  def confirm_purchase(event_id, user_id, reservation_id, card),
+    do: call(event_id, {:confirm_purchase, user_id, reservation_id, card})
+
   def stop(event_id) do
     case Registry.lookup(Ticketera.EventRegistry, event_id) do
       [{pid, _value}] -> DynamicSupervisor.terminate_child(Ticketera.EventSupervisor, pid)

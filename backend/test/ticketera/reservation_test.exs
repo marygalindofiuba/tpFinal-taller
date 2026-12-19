@@ -43,7 +43,9 @@ defmodule Ticketera.ReservationTest do
     end
 
     test "el deadline es obligatorio" do
-      attrs = Map.delete(@attrs, :deadline)
+      # Map.reject en vez de Map.delete: con Map.delete el compilador sabe que
+      # falta :deadline y avisa que la llamada falla, que es justo lo que se prueba.
+      attrs = Map.reject(@attrs, fn {key, _value} -> key == :deadline end)
 
       assert_raise KeyError, fn -> Reservation.new("res-1", attrs, 0) end
     end
