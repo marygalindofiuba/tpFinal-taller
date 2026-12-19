@@ -71,6 +71,29 @@ defmodule Ticketera.EventServerPurchaseTest do
     assert %Inventory{reserved: 2, sold: 0} = inventory(event_id)
   end
 
+  test "un pago que crashea no tumba al evento y la reserva sigue activa" do
+    event_id = create_event()
+    enable(event_id, "ana")
+    {:ok, reservation} = Events.reserve(event_id, "ana", "general", 2)
+    pid = pid(event_id)
+
+    # Una tarjeta que no es texto hace crashear a Payment.charge/2.
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        assert {:error, :payment_error} =
+                 Events.confirm_purchase(event_id, "ana", reservation.id, nil)
+      end)
+
+    assert log =~ "FunctionClauseError"
+    assert Process.alive?(pid)
+    assert state(event_id).payments == %{}
+    assert %Inventory{reserved: 2, sold: 0} = inventory(event_id)
+
+    # La reserva sigue activa: se puede comprar bien después.
+    assert {:ok, _purchase} =
+             Events.confirm_purchase(event_id, "ana", reservation.id, Payment.approved_card())
+  end
+
   test "una reserva vencida no se puede comprar" do
     event_id = create_event(reservation_ms: 30)
     enable(event_id, "ana")

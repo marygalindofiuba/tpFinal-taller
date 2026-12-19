@@ -6,7 +6,7 @@ defmodule Ticketera.EventServer do
   Cada habilitación y cada reserva tiene un timer con un token: si el timer
   que llega no trae el token vigente, es viejo y se ignora.
 
-  El pago de una compra corre en un `Task` para no frenar al evento: la
+  El pago de una compra corre en un `Task` supervisado (`async_nolink`, así un crash no tumba al evento) para no frenar al evento: la
   respuesta al comprador sale cuando llega el resultado.
 
   Cada evento tiene un proceso independiente. El reinicio automático queda
@@ -176,7 +176,11 @@ defmodule Ticketera.EventServer do
          {:ok, _confirmed} <- Reservation.confirm(reservation, user_id, now()),
          :ok <- ensure_not_paying(state, reservation_id) do
       amount = state.event.categories[reservation.category].price * reservation.quantity
-      task = Task.async(fn -> Payment.charge(card, amount) end)
+
+      task =
+        Task.Supervisor.async_nolink(Ticketera.TaskSupervisor, fn ->
+          Payment.charge(card, amount)
+        end)
 
       payment = %{from: from, user_id: user_id, reservation_id: reservation_id}
       {:noreply, %{state | payments: Map.put(state.payments, task.ref, payment)}}
@@ -204,6 +208,14 @@ defmodule Ticketera.EventServer do
     {reply, state} = finish_purchase(%{state | payments: payments}, payment, result)
     GenServer.reply(payment.from, reply)
     {:noreply, state}
+  end
+
+  # El pago crasheó: el evento sigue vivo y la reserva queda activa.
+  def handle_info({:DOWN, ref, :process, _pid, _reason}, %{payments: payments} = state)
+      when is_map_key(payments, ref) do
+    {payment, payments} = Map.pop!(payments, ref)
+    GenServer.reply(payment.from, {:error, :payment_error})
+    {:noreply, %{state | payments: payments}}
   end
 
   def handle_info({:reservation_expired, reservation_id, token}, state) do

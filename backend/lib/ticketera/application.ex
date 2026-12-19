@@ -9,6 +9,7 @@ defmodule Ticketera.Application do
   def start(_type, _args) do
     children = [
       {Registry, keys: :unique, name: Ticketera.EventRegistry},
+      {Task.Supervisor, name: Ticketera.TaskSupervisor},
       {DynamicSupervisor, strategy: :one_for_one, name: Ticketera.EventSupervisor}
     ]
 

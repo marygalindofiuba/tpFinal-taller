@@ -20,6 +20,13 @@ defmodule Ticketera.PaymentTest do
     assert Payment.charge("1234", 300) == {:error, :invalid_card}
   end
 
+  test "una tarjeta que no es texto es un bug y hace caer al proceso" do
+    # El valor pasa por una función para que el compilador no vea el nil.
+    not_a_card = Function.identity(nil)
+
+    assert_raise FunctionClauseError, fn -> Payment.charge(not_a_card, 300) end
+  end
+
   test "un monto inválido es un bug y hace caer al proceso" do
     assert_raise FunctionClauseError, fn -> Payment.charge(Payment.approved_card(), -1) end
   end
