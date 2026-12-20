@@ -6,7 +6,7 @@ defmodule Ticketera.EventServerTest do
   test "limita compradores habilitados y mantiene su lugar al reconectar" do
     event_id = create_event(max_buyers: 1)
 
-    assert {:ok, %{status: :enabled, expires_at: expires_at}} =
+    assert {:ok, %{status: :admitted, expires_at: expires_at}} =
              Events.join_waiting_room(event_id, "ana")
 
     assert {:ok, %{status: :waiting, position: 1}} =
@@ -15,37 +15,37 @@ defmodule Ticketera.EventServerTest do
     assert {:ok, %{status: :waiting, position: 2}} =
              Events.join_waiting_room(event_id, "cami")
 
-    assert {:ok, %{status: :enabled, expires_at: ^expires_at}} =
+    assert {:ok, %{status: :admitted, expires_at: ^expires_at}} =
              Events.join_waiting_room(event_id, "ana")
 
-    assert {:ok, %{enabled: 1, enabled_limit: 1, waiting: 2}} =
+    assert {:ok, %{admitted: 1, admitted_limit: 1, waiting: 2}} =
              Events.waiting_room_stats(event_id)
   end
 
   test "al salir un comprador se habilita al primero de la cola" do
     event_id = create_event(max_buyers: 1)
-    assert {:ok, %{status: :enabled}} = Events.join_waiting_room(event_id, "ana")
+    assert {:ok, %{status: :admitted}} = Events.join_waiting_room(event_id, "ana")
     assert {:ok, %{status: :waiting, position: 1}} = Events.join_waiting_room(event_id, "beto")
 
     assert :ok = Events.leave_waiting_room(event_id, "ana")
-    assert {:ok, %{status: :enabled}} = Events.waiting_room_status(event_id, "beto")
+    assert {:ok, %{status: :admitted}} = Events.waiting_room_status(event_id, "beto")
   end
 
   test "al vencer una habilitación se libera el lugar para el siguiente" do
     event_id = create_event(max_buyers: 1, buy_window_ms: 40)
-    assert {:ok, %{status: :enabled}} = Events.join_waiting_room(event_id, "ana")
+    assert {:ok, %{status: :admitted}} = Events.join_waiting_room(event_id, "ana")
     assert {:ok, %{status: :waiting}} = Events.join_waiting_room(event_id, "beto")
 
-    assert %{status: :enabled} = await_enabled(event_id, "beto", 1_000)
+    assert %{status: :admitted} = await_enabled(event_id, "beto", 1_000)
   end
 
   test "finalizar la venta cierra la sala y quita sus lugares" do
     event_id = create_event(max_buyers: 1)
-    assert {:ok, %{status: :enabled}} = Events.join_waiting_room(event_id, "ana")
+    assert {:ok, %{status: :admitted}} = Events.join_waiting_room(event_id, "ana")
     assert {:ok, %{status: :waiting}} = Events.join_waiting_room(event_id, "beto")
 
     assert {:ok, %{status: :ended}} = Events.end_sale(event_id)
-    assert {:ok, %{enabled: 0, waiting: 0}} = Events.waiting_room_stats(event_id)
+    assert {:ok, %{admitted: 0, waiting: 0}} = Events.waiting_room_stats(event_id)
     assert {:error, :not_on_sale} = Events.join_waiting_room(event_id, "cami")
   end
 
@@ -113,7 +113,7 @@ defmodule Ticketera.EventServerTest do
 
   defp do_await_enabled(event_id, user_id, deadline) do
     case Events.waiting_room_status(event_id, user_id) do
-      {:ok, %{status: :enabled} = status} ->
+      {:ok, %{status: :admitted} = status} ->
         status
 
       _other ->

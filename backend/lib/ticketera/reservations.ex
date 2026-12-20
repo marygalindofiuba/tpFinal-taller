@@ -35,7 +35,7 @@ defmodule Ticketera.Reservations do
   @doc "Busca una reserva activa por su id, sea de quien sea."
   def find(%Ticketera.Reservations{by_user: by_user}, reservation_id) do
     case Enum.find(Map.values(by_user), fn reservation -> reservation.id == reservation_id end) do
-      nil -> {:error, :not_found}
+      nil -> {:error, :no_reservation}
       reservation -> {:ok, reservation}
     end
   end

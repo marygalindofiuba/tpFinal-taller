@@ -126,10 +126,10 @@ defmodule Ticketera.EventServer do
 
       {:error, :not_in_queue} ->
         if Map.has_key?(state.enabled, user_id) do
-          state = release_slot(state, user_id)
+          state = state |> cancel_user_reservation(user_id) |> release_slot(user_id)
           {:reply, :ok, admit_waiters(state)}
         else
-          {:reply, {:error, :not_in_room}, state}
+          {:reply, {:error, :not_in_queue}, state}
         end
     end
   end
@@ -137,8 +137,8 @@ defmodule Ticketera.EventServer do
   def handle_call(:waiting_room_stats, _from, state) do
     stats = %{
       waiting: WaitingRoom.size(state.waiting_room),
-      enabled: map_size(state.enabled),
-      enabled_limit: state.max_buyers
+      admitted: map_size(state.enabled),
+      admitted_limit: state.max_buyers
     }
 
     {:reply, {:ok, stats}, state}
@@ -170,20 +170,26 @@ defmodule Ticketera.EventServer do
     end
   end
 
-  def handle_call({:confirm_purchase, user_id, reservation_id, card}, from, state) do
+  def handle_call({:confirm_purchase, user_id, reservation_id, payment_method}, from, state) do
     with :ok <- ensure_on_sale(state.event),
          {:ok, reservation} <- Reservations.find(state.reservations, reservation_id),
          {:ok, _confirmed} <- Reservation.confirm(reservation, user_id, now()),
          :ok <- ensure_not_paying(state, reservation_id) do
       amount = state.event.categories[reservation.category].price * reservation.quantity
-
-      task =
-        Task.Supervisor.async_nolink(Ticketera.TaskSupervisor, fn ->
-          Payment.charge(card, amount)
-        end)
-
       payment = %{from: from, user_id: user_id, reservation_id: reservation_id}
-      {:noreply, %{state | payments: Map.put(state.payments, task.ref, payment)}}
+
+      if amount == 0 do
+        # Las entradas gratis no pasan por el pago.
+        {reply, state} = finish_purchase(state, payment, {:ok, nil})
+        {:reply, reply, state}
+      else
+        task =
+          Task.Supervisor.async_nolink(Ticketera.TaskSupervisor, fn ->
+            Payment.charge(payment_method, amount)
+          end)
+
+        {:noreply, %{state | payments: Map.put(state.payments, task.ref, payment)}}
+      end
     else
       {:error, reason} -> {:reply, {:error, reason}, state}
     end
@@ -193,7 +199,9 @@ defmodule Ticketera.EventServer do
   def handle_info({:admission_expired, user_id, token}, state) do
     case Map.get(state.enabled, user_id) do
       %{token: ^token} ->
-        state = state |> release_slot(user_id) |> admit_waiters()
+        state =
+          state |> cancel_user_reservation(user_id) |> release_slot(user_id) |> admit_waiters()
+
         {:noreply, state}
 
       _stale_timer ->
@@ -228,6 +236,10 @@ defmodule Ticketera.EventServer do
         {:noreply, state}
     end
   end
+
+  # Cualquier otro mensaje (por ejemplo, un timer o una respuesta que llegó
+  # tarde) se ignora.
+  def handle_info(_msg, state), do: {:noreply, state}
 
   defp update_event(state, {:ok, event}), do: {:reply, {:ok, event}, %{state | event: event}}
   defp update_event(state, {:error, reason}), do: {:reply, {:error, reason}, state}
@@ -268,12 +280,12 @@ defmodule Ticketera.EventServer do
   defp status_for(state, user_id) do
     case Map.fetch(state.enabled, user_id) do
       {:ok, %{expires_at: expires_at}} ->
-        {:ok, %{status: :enabled, expires_at: expires_at}}
+        {:ok, %{status: :admitted, expires_at: expires_at}}
 
       :error ->
         case WaitingRoom.position(state.waiting_room, user_id) do
           {:ok, position} -> {:ok, %{status: :waiting, position: position}}
-          {:error, :not_in_queue} -> {:error, :not_in_room}
+          {:error, :not_in_queue} -> {:error, :not_in_queue}
         end
     end
   end
@@ -346,20 +358,37 @@ defmodule Ticketera.EventServer do
   defp fetch_admission(state, user_id) do
     case Map.fetch(state.enabled, user_id) do
       {:ok, admission} -> {:ok, admission}
-      :error -> {:error, :not_enabled}
+      :error -> {:error, :not_admitted}
     end
   end
 
   defp validate_quantity(quantity, max) do
     cond do
       not (is_integer(quantity) and quantity > 0) -> {:error, :invalid_quantity}
-      quantity > max -> {:error, :exceeds_max_per_reservation}
+      quantity > max -> {:error, :quantity_too_high}
       true -> :ok
     end
   end
 
   defp ensure_owner(%Reservation{user_id: user_id}, user_id), do: :ok
-  defp ensure_owner(_reservation, _user_id), do: {:error, :not_owner}
+  defp ensure_owner(_reservation, _user_id), do: {:error, :no_reservation}
+
+  # Al abandonar la compra se cancela la reserva. Si ya se está cobrando, se
+  # deja: el pago termina y la compra se completa.
+  defp cancel_user_reservation(state, user_id) do
+    with {:ok, reservation} <- Reservations.fetch(state.reservations, user_id),
+         :ok <- ensure_not_paying(state, reservation.id),
+         {:ok, cancelled, reservations} <- Reservations.cancel(state.reservations, user_id, now()) do
+      release_reservation(%{state | reservations: reservations}, cancelled)
+    else
+      {:error, :expired} ->
+        {:ok, reservation} = Reservations.fetch(state.reservations, user_id)
+        expire_reservation(state, reservation)
+
+      {:error, _reason} ->
+        state
+    end
+  end
 
   defp ensure_not_paying(state, reservation_id) do
     if Enum.any?(state.payments, fn {_ref, payment} ->
@@ -395,8 +424,8 @@ defmodule Ticketera.EventServer do
   defp fetch_paid_reservation(state, reservation_id) do
     case {Reservations.find(state.reservations, reservation_id), state.event.status} do
       {{:ok, reservation}, _status} -> {:ok, reservation}
-      {{:error, :not_found}, :on_sale} -> {:error, :expired}
-      {{:error, :not_found}, _closed} -> {:error, :not_on_sale}
+      {{:error, :no_reservation}, :on_sale} -> {:error, :expired}
+      {{:error, :no_reservation}, _closed} -> {:error, :not_on_sale}
     end
   end
 
@@ -405,10 +434,14 @@ defmodule Ticketera.EventServer do
   defp sell_reservation(state, reservation) do
     {:ok, event} = Event.sell(state.event, reservation.category, reservation.quantity)
 
-    %{state | event: event}
-    |> forget_reservation_timer(reservation.id)
-    |> release_slot(reservation.user_id)
-    |> admit_waiters()
+    state =
+      %{state | event: event}
+      |> forget_reservation_timer(reservation.id)
+      |> release_slot(reservation.user_id)
+
+    # Sin entradas disponibles ni reservadas la sala se cierra: ya nadie puede
+    # comprar. Si no, se le da el turno al siguiente.
+    if has_unsold_tickets?(event), do: admit_waiters(state), else: clear_waiting_room(state)
   end
 
   defp new_tickets(%Reservation{} = reservation) do

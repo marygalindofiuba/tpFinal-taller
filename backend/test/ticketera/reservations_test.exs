@@ -67,7 +67,7 @@ defmodule Ticketera.ReservationsTest do
         Reservations.add(with_reservation("res-1", "ana"), reservation("res-2", "beto"))
 
       assert {:ok, %Reservation{user_id: "beto"}} = Reservations.find(reservations, "res-2")
-      assert Reservations.find(reservations, "res-9") == {:error, :not_found}
+      assert Reservations.find(reservations, "res-9") == {:error, :no_reservation}
     end
 
     test "lista todas las reservas activas" do

@@ -142,7 +142,7 @@ Un usuario puede tener varias conexiones abiertas (dos pestañas, por ejemplo). 
 | `leave` | `event_id` | nada | `not_in_queue` |
 | `reserve` | `event_id`, `category`, `quantity` | `reservation` | `not_admitted`, `already_reserved`, `insufficient_stock`, `invalid_quantity`, `quantity_too_high`, `unknown_category`, `not_on_sale` |
 | `cancel_reservation` | `event_id`, `reservation_id` | nada | `no_reservation`, `expired`, `payment_in_progress` |
-| `confirm_purchase` | `event_id`, `reservation_id`, `payment` | `purchase` | `payment_rejected`, `invalid_card`, `no_reservation`, `expired`, `payment_in_progress`, `not_on_sale` |
+| `confirm_purchase` | `event_id`, `reservation_id`, `payment` | `purchase` | `payment_rejected`, `payment_error`, `invalid_card`, `no_reservation`, `expired`, `payment_in_progress`, `not_on_sale` |
 | `get_activity` | nada | `activity` | |
 | `list_purchases` | nada | `purchases` | |
 
@@ -153,7 +153,7 @@ Algunas aclaraciones:
 - `leave` sirve tanto para salir de la cola como para abandonar la compra. Si había una reserva, se cancela.
 - `cancel_reservation` no quita la habilitación: se puede reservar otra cosa mientras quede tiempo.
 - `payment` es el medio de pago: `{"method": "card", "card_number": "4000000000000001"}` o `{"method": "mp"}`. Las tarjetas son ficticias y cada una tiene un resultado fijo, así se puede probar cada caso a propósito: están en [Medios de pago de prueba](#medios-de-pago-de-prueba). En una reserva de precio 0 no hace falta mandarlo.
-- Si el pago se rechaza, la reserva sigue activa y se puede volver a confirmar. Si vence mientras se procesa el pago, la respuesta es `expired` y no hay compra.
+- Si el pago se rechaza o falla, la reserva sigue activa y se puede volver a confirmar. Si vence mientras se procesa el pago, la respuesta es `expired` y no hay compra.
 - Confirmar dos veces la misma reserva no duplica la compra: la segunda devuelve `payment_in_progress` o `no_reservation`.
 - `reserve` rechaza con `quantity_too_high` si se piden más entradas que `max_per_reservation`.
 - Comprar libera el lugar. Se puede volver a comprar en el mismo evento, pero haciendo la cola de nuevo.
@@ -183,7 +183,7 @@ Solo sobre sus propios eventos. Si no, devuelven `forbidden`.
 {"max_buyers": 50, "buy_window_ms": 300000, "reservation_ms": 300000, "max_per_reservation": 4}
 ```
 
-`max_buyers` es cuántos pueden estar habilitados a la vez, `buy_window_ms` cuánto dura la habilitación, `reservation_ms` cuánto dura una reserva y `max_per_reservation` cuántas entradas se pueden pedir en una reserva. Los dos primeros son los que ya usa `Ticketera.Events`, con los mismos valores por defecto.
+`max_buyers` es cuántos pueden estar habilitados a la vez, `buy_window_ms` cuánto dura la habilitación, `reservation_ms` cuánto dura una reserva y `max_per_reservation` cuántas entradas se pueden pedir en una reserva. `Ticketera.Events` recibe los cuatro y los valida al crear el evento, con estos mismos valores por defecto.
 
 Una reserva nunca dura más que la habilitación. Con los valores por defecto, si alguien reserva en el minuto 4 de su habilitación, la reserva vence un minuto después y no a los cinco.
 
@@ -217,9 +217,10 @@ El pago es simulado. Cada medio tiene un resultado fijo:
 | Tarjeta 3 | `{"method": "card", "card_number": "4000000000000003"}` | Aprobado |
 | Tarjeta 4 | `{"method": "card", "card_number": "4000000000000004"}` | Rechazado: `payment_rejected` |
 | Tarjeta 5 | `{"method": "card", "card_number": "4000000000000005"}` | Rechazado: `payment_rejected` |
+| Tarjeta 6 | `{"method": "card", "card_number": "4000000000000006"}` | Falla el procesador de pagos: `payment_error` |
 | Mercado Pago | `{"method": "mp"}` | Aprobado siempre |
 
-Un número que no está en la lista devuelve `invalid_card` y no se intenta el pago. Un `method` que no es `card` ni `mp` devuelve `invalid_data`.
+`payment_error` también es lo que se devuelve si el proceso que cobra se cae a mitad del pago. En los dos casos la reserva sigue activa y se puede reintentar. Un número que no está en la lista devuelve `invalid_card` y no se intenta el pago. Un `method` que no es `card` ni `mp` devuelve `invalid_data`.
 
 ## Notificaciones
 
@@ -270,7 +271,7 @@ Los puede devolver cualquier pedido, además de los propios de cada uno.
 | `unknown_event` | No existe el evento |
 | `internal_error` | Falló algo del servidor. Conviene volver a pedir el estado antes de reintentar |
 
-Un error nunca cierra la conexión. Los nombres son los mismos que usa el backend en `{:error, motivo}`, y el texto que ve el usuario lo pone el front.
+Un error nunca cierra la conexión. Los nombres son los mismos que usa el backend en `{:error, motivo}`, sin traducción, y el texto que ve el usuario lo pone el front.
 
 ## Ejemplo: una compra completa
 
@@ -298,6 +299,10 @@ Un error nunca cierra la conexión. Los nombres son los mismos que usa el backen
 
 ## Pendientes
 
-- [ ] `Ticketera.Events` todavía no recibe `reservation_ms` ni `max_per_reservation`. Hay que sumarlos cuando se conecten las reservas al proceso del evento.
-- [ ] `Event` no tiene una función para editar sus datos: falta para `update_event`.
+- [x] ~~`Ticketera.Events` todavía no recibe `reservation_ms` ni `max_per_reservation`.~~ Ya los recibe y los usa.
+- [x] ~~`Event` no tiene una función para editar sus datos: falta para `update_event`.~~ Existe `Event.update/2`.
+- [x] ~~Salir de la sala no cancela la reserva.~~ `leave` la cancela, y también al vencer la habilitación.
+- [x] ~~Al agotarse las entradas no se cierra la sala.~~ Se cierra al venderse la última (el aviso `sold_out` espera al WebSocket).
+- [x] ~~Las entradas gratis pasaban por el pago.~~ Una reserva de total 0 se confirma sin cobrar.
 - [ ] Qué se avisa si se cae el proceso de un evento y la conexión sigue abierta. Hoy ese proceso no se reinicia hasta que haya persistencia, así que depende de cómo se recupere y de qué decidamos hacer con las reservas y las colas.
+- [ ] `list_purchases` y el objeto `purchase` (`purchase_id`, `total`, `purchased_at`) todavía no existen en el backend: `confirm_purchase` devuelve la reserva y sus entradas, y no hay historial por usuario.

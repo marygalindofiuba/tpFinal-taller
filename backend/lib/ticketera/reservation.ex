@@ -50,7 +50,7 @@ defmodule Ticketera.Reservation do
   def expire(_reservation), do: {:error, :not_active}
 
   defp ensure_owner(%Ticketera.Reservation{user_id: user_id}, user_id), do: :ok
-  defp ensure_owner(_reservation, _user_id), do: {:error, :not_owner}
+  defp ensure_owner(_reservation, _user_id), do: {:error, :no_reservation}
 
   defp ensure_usable(%Ticketera.Reservation{status: :active} = reservation, now) do
     if expired?(reservation, now), do: {:error, :expired}, else: :ok

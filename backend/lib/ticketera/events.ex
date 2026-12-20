@@ -60,14 +60,14 @@ defmodule Ticketera.Events do
   def stop(event_id) do
     case Registry.lookup(Ticketera.EventRegistry, event_id) do
       [{pid, _value}] -> DynamicSupervisor.terminate_child(Ticketera.EventSupervisor, pid)
-      [] -> {:error, :not_found}
+      [] -> {:error, :unknown_event}
     end
   end
 
   defp call(event_id, message) do
     case Registry.lookup(Ticketera.EventRegistry, event_id) do
       [{pid, _value}] -> GenServer.call(pid, message)
-      [] -> {:error, :not_found}
+      [] -> {:error, :unknown_event}
     end
   end
 

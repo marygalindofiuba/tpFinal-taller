@@ -69,11 +69,11 @@ defmodule Ticketera.ReservationTest do
     end
 
     test "otro usuario no la puede confirmar" do
-      assert Reservation.confirm(active_reservation(), "beto", 500) == {:error, :not_owner}
+      assert Reservation.confirm(active_reservation(), "beto", 500) == {:error, :no_reservation}
     end
 
     test "a otro usuario no le dice si la reserva venció" do
-      assert Reservation.confirm(active_reservation(), "beto", 2_000) == {:error, :not_owner}
+      assert Reservation.confirm(active_reservation(), "beto", 2_000) == {:error, :no_reservation}
     end
 
     test "rechaza una reserva vencida aunque el timer no la haya marcado" do
@@ -99,7 +99,7 @@ defmodule Ticketera.ReservationTest do
     end
 
     test "otro usuario no la puede cancelar" do
-      assert Reservation.cancel(active_reservation(), "beto", 500) == {:error, :not_owner}
+      assert Reservation.cancel(active_reservation(), "beto", 500) == {:error, :no_reservation}
     end
 
     test "una reserva vencida no se cancela: queda como vencida" do
