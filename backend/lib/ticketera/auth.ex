@@ -15,6 +15,8 @@ defmodule Ticketera.Auth do
     * refresh token: valor aleatorio de 7 días que solo sirve para pedir un
       access token nuevo con `refresh/3`. Cada uso lo rota (el viejo deja de
       servir) y `logout/2` lo revoca.
+
+  El proceso que guarda los dos mapas es `Ticketera.AuthServer`.
   """
 
   alias Ticketera.User
@@ -33,10 +35,23 @@ defmodule Ticketera.Auth do
   tener "@", el password al menos 8 caracteres y el rol tiene que ser "buyer" u
   "organizer". El nombre se guarda sin espacios a los costados y el email se
   normaliza (sin espacios y en minúsculas).
+
+  Es `new_user/4` seguido de `put_user/2`.
   """
-  def register(users, name, email, password, role)
-      when is_map(users) and is_binary(name) and is_binary(email) and is_binary(password) and
-             is_binary(role) do
+  def register(users, name, email, password, role) when is_map(users) do
+    with {:ok, user} <- new_user(name, email, password, role),
+         {:ok, users} <- put_user(users, user) do
+      {:ok, users, user}
+    end
+  end
+
+  @doc """
+  Valida los datos y arma el usuario con el password hasheado, sin mirar si el
+  email ya está registrado. Separado de `put_user/2` para que el hash, que es
+  lento, se pueda calcular fuera del proceso que guarda los usuarios.
+  """
+  def new_user(name, email, password, role)
+      when is_binary(name) and is_binary(email) and is_binary(password) and is_binary(role) do
     name = String.trim(name)
     email = normalize_email(email)
 
@@ -53,23 +68,37 @@ defmodule Ticketera.Auth do
       role not in @roles ->
         {:error, :invalid_role}
 
-      Map.has_key?(users, email) ->
-        {:error, :email_taken}
-
       true ->
         salt = :crypto.strong_rand_bytes(@salt_length)
 
-        user = %User{
-          id: generate_id(),
-          name: name,
-          email: email,
-          role: role,
-          password_hash: hash(password, salt),
-          salt: salt
-        }
-
-        {:ok, Map.put(users, email, user), user}
+        {:ok,
+         %User{
+           id: generate_id(),
+           name: name,
+           email: email,
+           role: role,
+           password_hash: hash(password, salt),
+           salt: salt
+         }}
     end
+  end
+
+  @doc """
+  Agrega un usuario armado con `new_user/4`. Falla si su email ya está.
+  """
+  def put_user(users, %User{email: email} = user) when is_map(users) do
+    if Map.has_key?(users, email) do
+      {:error, :email_taken}
+    else
+      {:ok, Map.put(users, email, user)}
+    end
+  end
+
+  @doc """
+  Busca un usuario por email, normalizándolo igual que al registrarse.
+  """
+  def fetch_user(users, email) when is_map(users) and is_binary(email) do
+    Map.fetch(users, normalize_email(email))
   end
 
   @doc """
@@ -77,29 +106,51 @@ defmodule Ticketera.Auth do
   actualizadas y `%{access_token: ..., refresh_token: ...}`. Email inexistente
   y password incorrecto dan el mismo error, para no revelar qué emails están
   registrados.
+
+  Es `fetch_user/2`, `check_password/2` y `open_session/3` seguidos.
   """
   def login(users, sessions, email, password)
       when is_map(users) and is_map(sessions) and is_binary(email) and is_binary(password) do
-    case Map.fetch(users, normalize_email(email)) do
-      {:ok, user} ->
-        if :crypto.hash_equals(hash(password, user.salt), user.password_hash) do
-          now = System.system_time(:second)
-          {sessions, refresh_token} = new_session(sessions, user.id, user.role, now)
+    user =
+      case fetch_user(users, email) do
+        {:ok, user} -> user
+        :error -> nil
+      end
 
-          {:ok, sessions,
-           %{
-             access_token: generate_access_token(user.id, user.role, now),
-             refresh_token: refresh_token
-           }}
-        else
-          {:error, :invalid_credentials}
-        end
-
-      :error ->
-        # Se hashea igual para que el tiempo de respuesta no delate si el email existe.
-        hash(password, :binary.copy(<<0>>, @salt_length))
-        {:error, :invalid_credentials}
+    with :ok <- check_password(user, password) do
+      {sessions, tokens} = open_session(sessions, user)
+      {:ok, sessions, tokens}
     end
+  end
+
+  @doc """
+  Compara el password con el del usuario. Con `nil` (email inexistente) falla
+  igual que con un password incorrecto.
+  """
+  def check_password(%User{} = user, password) when is_binary(password) do
+    if :crypto.hash_equals(hash(password, user.salt), user.password_hash) do
+      :ok
+    else
+      {:error, :invalid_credentials}
+    end
+  end
+
+  def check_password(nil, password) when is_binary(password) do
+    # Se hashea igual para que el tiempo de respuesta no delate si el email existe.
+    hash(password, :binary.copy(<<0>>, @salt_length))
+    {:error, :invalid_credentials}
+  end
+
+  @doc """
+  Abre una sesión para un usuario ya verificado: devuelve las sesiones
+  actualizadas y `%{access_token: ..., refresh_token: ...}`.
+  """
+  def open_session(sessions, %User{id: user_id, role: role}, now \\ System.system_time(:second))
+      when is_map(sessions) and is_integer(now) do
+    {sessions, refresh_token} = new_session(sessions, user_id, role, now)
+
+    {sessions,
+     %{access_token: generate_access_token(user_id, role, now), refresh_token: refresh_token}}
   end
 
   @doc """
@@ -156,6 +207,15 @@ defmodule Ticketera.Auth do
   """
   def logout(sessions, refresh_token) when is_map(sessions) and is_binary(refresh_token) do
     {:ok, Map.delete(sessions, hash_refresh_token(refresh_token))}
+  end
+
+  @doc """
+  Borra las sesiones cuyo refresh token ya venció. Ya no sirven para nada y,
+  si no se borran, se acumulan.
+  """
+  def purge_expired(sessions, now \\ System.system_time(:second))
+      when is_map(sessions) and is_integer(now) do
+    Map.reject(sessions, fn {_key, %{exp: exp}} -> exp <= now end)
   end
 
   # La sesión guarda el rol porque refresh/3 no tiene al usuario y lo necesita

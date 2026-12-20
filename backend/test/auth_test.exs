@@ -231,4 +231,18 @@ defmodule Ticketera.AuthTest do
       assert Auth.logout(sessions, refresh) == {:ok, sessions}
     end
   end
+
+  describe "purge_expired" do
+    test "borra solo las sesiones vencidas" do
+      {users, _user} = with_user()
+      ahora = System.system_time(:second)
+      {:ok, sessions, %{refresh_token: refresh}} = Auth.login(users, %{}, @email, @password)
+
+      assert Auth.purge_expired(sessions, ahora + 60) == sessions
+      assert Auth.purge_expired(sessions, ahora + 8 * 24 * 60 * 60) == %{}
+
+      assert {:ok, _sessions, _tokens} =
+               Auth.refresh(Auth.purge_expired(sessions, ahora), refresh)
+    end
+  end
 end
