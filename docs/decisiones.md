@@ -90,6 +90,14 @@ Está en [protocolo.md](protocolo.md): una sola conexión por cliente, mensajes 
 
 *Lorenzo Kwiatkowski, 2026-12-18*
 
+### Límite de 64 KB por mensaje
+
+El servidor tiene que recibir un mensaje entero en memoria antes de procesarlo, y Cowboy por defecto no pone límite: un solo cliente podría dejar sin memoria a todos los eventos. Los pedidos del protocolo ocupan unos cientos de bytes, así que 64 KB alcanza de sobra.
+
+Cowboy corta la conexión antes de que el mensaje llegue a nuestro código, por eso no hay respuesta de error. El usuario no pierde su lugar en la cola ni su reserva, porque no dependen de la conexión.
+
+*Lorenzo Kwiatkowski, 2026-12-24*
+
 ## El `user_id`
 
 Lo usan `WaitingRoom` y `Reservation`. Quien haga la parte de usuarios tiene que entregar un id que:
