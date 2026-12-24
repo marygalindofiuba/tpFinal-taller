@@ -9,7 +9,8 @@ defmodule Ticketera.Application do
   def start(_type, _args) do
     children = [
       {Registry, keys: :unique, name: Ticketera.EventRegistry},
-      {DynamicSupervisor, strategy: :one_for_one, name: Ticketera.EventSupervisor}
+      {DynamicSupervisor, strategy: :one_for_one, name: Ticketera.EventSupervisor},
+      {Ticketera.WebServer, port: Application.get_env(:ticketera, :port, 4000)}
     ]
 
     # See https://hexdocs.pm/elixir/Supervisor.html

@@ -22,7 +22,9 @@ defmodule Ticketera.MixProject do
   # Run "mix help deps" to learn about dependencies.
   defp deps do
     [
-      {:joken, "~> 2.6"}
+      {:joken, "~> 2.6"},
+      {:cowboy, "~> 2.12"},
+      {:gun, "~> 2.1", only: :test}
     ]
   end
 end
