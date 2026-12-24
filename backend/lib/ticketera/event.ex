@@ -15,6 +15,7 @@ defmodule Ticketera.Event do
     :location,
     :date,
     :organizer,
+    :organizer_name,
     status: :draft,
     categories: %{}
   ]
@@ -39,7 +40,8 @@ defmodule Ticketera.Event do
            description: attrs[:description],
            location: attrs[:location],
            date: attrs[:date],
-           organizer: attrs[:organizer]
+           organizer: attrs[:organizer],
+           organizer_name: attrs[:organizer_name]
          }}
     end
   end
