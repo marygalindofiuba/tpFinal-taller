@@ -98,6 +98,20 @@ Cowboy corta la conexión antes de que el mensaje llegue a nuestro código, por 
 
 *Lorenzo Kwiatkowski, 2026-12-24*
 
+### El evento guarda el id y el nombre del organizador
+
+`organizer` es el `user_id`, para saber quién puede administrar el evento. `organizer_name` es el nombre que ven los compradores. Queda copiado en el evento para no consultar a los usuarios cada vez que se muestra uno. Hoy el nombre de un usuario no se puede cambiar; si algún día se puede, hay que actualizar también sus eventos.
+
+*Lorenzo Kwiatkowski, 2026-12-24*
+
+### Validar la forma aparte de las reglas
+
+`EventParams` controla la forma de los pedidos del organizador: que estén los campos, que sean del tipo correcto y que no sobre ninguno. Las reglas del evento, como el nombre vacío o el precio negativo, siguen en `Event`, y las de la configuración de venta, en `Events`. Así cada regla está en un solo lugar.
+
+La excepción es que la fecha sea futura: depende de la hora actual, y `Event` no la conoce. Se controla en `EventParams`, que la recibe como argumento.
+
+*Lorenzo Kwiatkowski, 2026-12-24*
+
 ## El `user_id`
 
 Lo usan `WaitingRoom` y `Reservation`. Quien haga la parte de usuarios tiene que entregar un id que:

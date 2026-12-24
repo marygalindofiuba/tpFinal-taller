@@ -89,7 +89,7 @@ Un usuario puede tener varias conexiones abiertas (dos pestañas, por ejemplo). 
 }
 ```
 
-`status` es `draft`, `on_sale`, `ended` o `cancelled`.
+`status` es `draft`, `on_sale`, `ended` o `cancelled`. `organizer` es el nombre del organizador. Las categorías vienen de la más cara a la más barata y, si empatan, por nombre.
 
 `access`, la situación del comprador en un evento. Es una de estas tres:
 
@@ -166,8 +166,8 @@ Solo sobre sus propios eventos. Si no, devuelven `forbidden`.
 
 | Pedido | `data` | Respuesta | Errores propios |
 |---|---|---|---|
-| `create_event` | `name`, `description`, `location`, `date`, `settings` (opcional) | `event` | `invalid_name`, `invalid_location` |
-| `update_event` | `event_id` y los campos que cambian, entre `name`, `description`, `location` y `date` | `event` | `not_draft`, `invalid_name`, `invalid_location` |
+| `create_event` | `name`, `description`, `location`, `date`, `settings` (opcional) | `event` | `invalid_name`, `invalid_location`, `invalid_date`, `invalid_max_buyers`, `invalid_buy_window`, `invalid_reservation_ms`, `invalid_max_per_reservation` |
+| `update_event` | `event_id` y los campos que cambian, entre `name`, `description`, `location` y `date` | `event` | `not_draft`, `invalid_name`, `invalid_location`, `invalid_date` |
 | `list_my_events` | nada | `events`, en cualquier estado | |
 | `put_category` | `event_id`, `category`, `price`, `capacity` | `event` | `not_draft`, `invalid_category`, `invalid_price`, `invalid_capacity` |
 | `remove_category` | `event_id`, `category` | `event` | `not_draft`, `unknown_category` |
@@ -178,6 +178,11 @@ Solo sobre sus propios eventos. Si no, devuelven `forbidden`.
 | `unwatch_panel` | `event_id` | nada | |
 
 `update_event` y `put_category` solo funcionan en borrador: una vez abierta la venta, los datos del evento no cambian. `put_category` agrega la categoría o la reemplaza si ya existe.
+
+- `date` es obligatoria al crear. Si es pasada o no está en formato ISO 8601, devuelve `invalid_date`.
+- `description` es opcional: si no se manda, queda como texto vacío.
+- `update_event` sin ningún campo para cambiar responde bien y devuelve el evento como está.
+- En `create_event`, `update_event` y `put_category`, un campo que no existe devuelve `invalid_data`. Así un error de tipeo no pasa inadvertido.
 
 `settings` son los parámetros de la venta. Los que no se mandan toman el valor por defecto, que es el de este ejemplo:
 
