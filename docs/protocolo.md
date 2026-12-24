@@ -11,6 +11,8 @@ Cómo se comunican el servidor, el front y el simulador. Si hace falta cambiar a
 - Las duraciones van en milisegundos y son relativas: `expires_in: 30000` es "te quedan 30 segundos". El servidor usa un reloj interno que el cliente no conoce, así que no mandamos la hora de vencimiento.
 - Las fechas van en ISO 8601 (`2027-03-20T21:00:00Z`) y los precios en pesos, enteros.
 - Los ids son strings y los genera el servidor.
+- `data` se puede omitir en los pedidos que no llevan datos: es lo mismo que mandar `{}`. Si viene, tiene que ser un objeto.
+- Un mensaje del cliente puede ocupar hasta 64 KB. Si se pasa, el servidor cierra la conexión sin responder. También la cierra si lo que llega no es WebSocket válido. Fuera de esos dos casos, un error nunca cierra la conexión.
 
 Hay tres clases de mensajes.
 
